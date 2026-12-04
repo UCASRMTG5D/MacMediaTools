@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 
 // MARK: - Quick Mode Group
@@ -20,6 +21,9 @@ struct DuplicateVideoView: View {
 	@State private var ignoredQuickSet: Set<String> = []
 	@State private var ignoredDeepSet: Set<String> = []
 	@State private var expandedComparisonClusterID: String? = nil
+	/// 记录「被手动收起缩略图对比」的分组 ID。默认展开，点标题才收起。
+	@State private var collapsedQuickGroups: Set<String> = []
+	@State private var collapsedDeepClusters: Set<String> = []
 	/// 冲突裁决弹窗状态：非 nil 时弹出 WorkConflictDialog
 	@State private var conflictResult: WorkManager.WorkStartResult? = nil
 	@State private var pendingWriteDir: URL? = nil
@@ -74,6 +78,9 @@ struct DuplicateVideoView: View {
 			scanModel.clearResults()
 			ignoredQuickSet = []
 			ignoredDeepSet = []
+			collapsedQuickGroups = []
+			collapsedDeepClusters = []
+			expandedComparisonClusterID = nil
 		}
 	}
 
@@ -84,6 +91,9 @@ struct DuplicateVideoView: View {
 				scanModel.clearResults()
 				ignoredQuickSet = []
 				ignoredDeepSet = []
+				collapsedQuickGroups = []
+				collapsedDeepClusters = []
+				expandedComparisonClusterID = nil
 			}
 			.disabled(scanModel.isWorking)
 			Text(scanModel.folderURL?.path ?? "未选择")
@@ -270,37 +280,78 @@ struct DuplicateVideoView: View {
 	}
 
 	private func quickGroupRow(_ group: DuplicateVideoGroup) -> some View {
-		DisclosureGroup {
-			VStack(alignment: .leading, spacing: 6) {
+		let isCollapsed = collapsedQuickGroups.contains(group.id)
+		return VStack(alignment: .leading, spacing: 8) {
+			// 标题行：点击切换缩略图对比的显示 / 收起（默认显示）
+			Button {
+				withAnimation(.easeInOut(duration: 0.18)) {
+					if isCollapsed {
+						collapsedQuickGroups.remove(group.id)
+					} else {
+						collapsedQuickGroups.insert(group.id)
+					}
+				}
+			} label: {
+				HStack(spacing: 6) {
+					Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+						.font(.caption.weight(.semibold))
+						.foregroundStyle(.secondary)
+						.frame(width: 12)
+					Text("重复 \(group.files.count) 个（\(group.keyDescription)）")
+						.font(.system(.body, design: .monospaced))
+					Spacer(minLength: 8)
+					Text(isCollapsed ? "显示对比" : "收起对比")
+						.font(.caption)
+						.foregroundStyle(.secondary)
+				}
+				.contentShape(Rectangle())
+			}
+			.buttonStyle(.plain)
+			.help(isCollapsed ? "点击显示缩略图对比" : "点击收起缩略图对比")
+
+			if !isCollapsed {
+				// 首帧缩略图对比：默认展示
+				ScrollView(.horizontal, showsIndicators: true) {
+					LazyHStack(spacing: 8) {
+						ForEach(group.files, id: \.self) { url in
+							VideoPosterThumbnail(url: url, size: 140)
+						}
+					}
+					.padding(.vertical, 4)
+				}
+
 				ForEach(group.files, id: \.self) { url in
-					HStack(spacing: 12) {
+					HStack(spacing: 10) {
 						Text(url.path)
 							.font(.system(size: 12))
 							.lineLimit(2)
 							.truncationMode(.middle)
-						Spacer()
+							.layoutPriority(1)
+						Spacer(minLength: 8)
 						Button("在 Finder 中显示") {
 							NSWorkspace.shared.activateFileViewerSelecting([url])
 						}
-						.buttonStyle(.borderless)
+						.buttonStyle(.bordered)
+						.controlSize(.regular)
 						Button("删除") {
 							deleteQuickFile(url)
 						}
-						.foregroundStyle(.red)
-						.buttonStyle(.borderless)
+						.buttonStyle(.bordered)
+						.tint(.red)
+						.controlSize(.regular)
 					}
 				}
 				Divider()
-				Button("本次忽略") {
-					ignoreQuickGroup(group)
+				HStack {
+					Button("本次忽略") {
+						ignoreQuickGroup(group)
+					}
+					.buttonStyle(.bordered)
+					.tint(.orange)
+					.controlSize(.regular)
+					Spacer()
 				}
-				.foregroundStyle(.orange)
-				.buttonStyle(.borderless)
 			}
-			.padding(.top, 6)
-		} label: {
-			Text("重复 \(group.files.count) 个（\(group.keyDescription)）")
-				.font(.system(.body, design: .monospaced))
 		}
 		.padding(10)
 		.background(.quaternary.opacity(0.6))
@@ -334,8 +385,47 @@ struct DuplicateVideoView: View {
 	private func deepClusterRow(_ cluster: SimilarVideoClusterer.Cluster) -> some View {
 		let similarityText = "相似 \(cluster.items.count) 个（平均相似度 \(Int(cluster.meanSimilarity * 100))%）"
 		let isComparing = expandedComparisonClusterID == cluster.id
-		return DisclosureGroup {
-			VStack(alignment: .leading, spacing: 6) {
+		let isCollapsed = collapsedDeepClusters.contains(cluster.id)
+		return VStack(alignment: .leading, spacing: 8) {
+			// 标题行：点击切换缩略图对比的显示 / 收起（默认显示）
+			Button {
+				withAnimation(.easeInOut(duration: 0.18)) {
+					if isCollapsed {
+						collapsedDeepClusters.remove(cluster.id)
+					} else {
+						collapsedDeepClusters.insert(cluster.id)
+					}
+				}
+			} label: {
+				HStack(spacing: 6) {
+					Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+						.font(.caption.weight(.semibold))
+						.foregroundStyle(.secondary)
+						.frame(width: 12)
+					Text(similarityText)
+						.font(.system(.body, design: .monospaced))
+					Spacer(minLength: 8)
+					Text(isCollapsed ? "显示对比" : "收起对比")
+						.font(.caption)
+						.foregroundStyle(.secondary)
+				}
+				.contentShape(Rectangle())
+			}
+			.buttonStyle(.plain)
+			.help(isCollapsed ? "点击显示缩略图对比" : "点击收起缩略图对比")
+
+			if !isCollapsed {
+				// 首帧缩略图对比：默认展示（轻量，不创建播放器）
+				ScrollView(.horizontal, showsIndicators: true) {
+					LazyHStack(spacing: 8) {
+						ForEach(cluster.items) { item in
+							VideoPosterThumbnail(url: item.url, size: 160)
+						}
+					}
+					.padding(.vertical, 4)
+				}
+
+				// 需要同步播放时再展开完整播放器面板（按需创建 AVPlayer）
 				Button {
 					withAnimation(.easeInOut(duration: 0.2)) {
 						if isComparing {
@@ -346,12 +436,13 @@ struct DuplicateVideoView: View {
 					}
 				} label: {
 					HStack(spacing: 6) {
-						Image(systemName: isComparing ? "chevron.down" : "play.rectangle.on.rectangle")
-						Text(isComparing ? "收起对比预览" : "展开对比预览")
+						Image(systemName: isComparing ? "chevron.up" : "play.rectangle.on.rectangle")
+						Text(isComparing ? "收起播放器对比" : "展开播放器对比（同步播放）")
 							.font(.subheadline)
 					}
 				}
-				.buttonStyle(.borderless)
+				.buttonStyle(.bordered)
+				.controlSize(.regular)
 
 				if isComparing {
 					VideoComparisonPanel(items: cluster.items)
@@ -362,7 +453,7 @@ struct DuplicateVideoView: View {
 				Divider().padding(.vertical, 4)
 
 				ForEach(cluster.items) { item in
-					HStack(spacing: 12) {
+					HStack(spacing: 10) {
 						VStack(alignment: .leading, spacing: 2) {
 							Text(item.url.path)
 								.font(.system(size: 12))
@@ -373,29 +464,32 @@ struct DuplicateVideoView: View {
 								.font(.caption)
 								.foregroundStyle(.secondary)
 						}
-						Spacer()
+						.layoutPriority(1)
+						Spacer(minLength: 8)
 						Button("在 Finder 中显示") {
 							NSWorkspace.shared.activateFileViewerSelecting([item.url])
 						}
-						.buttonStyle(.borderless)
+						.buttonStyle(.bordered)
+						.controlSize(.regular)
 						Button("移到废纸篓") {
 							deleteDeepItem(item, from: cluster)
 						}
-						.foregroundStyle(.red)
-						.buttonStyle(.borderless)
+						.buttonStyle(.bordered)
+						.tint(.red)
+						.controlSize(.regular)
 					}
 				}
 				Divider()
-				Button("本次忽略") {
-					ignoreDeepCluster(cluster)
+				HStack {
+					Button("本次忽略") {
+						ignoreDeepCluster(cluster)
+					}
+					.buttonStyle(.bordered)
+					.tint(.orange)
+					.controlSize(.regular)
+					Spacer()
 				}
-				.foregroundStyle(.orange)
-				.buttonStyle(.borderless)
 			}
-			.padding(.top, 6)
-		} label: {
-			Text(similarityText)
-				.font(.system(.body, design: .monospaced))
 		}
 		.padding(10)
 		.background(.quaternary.opacity(0.6))
@@ -507,4 +601,85 @@ struct DuplicateVideoView: View {
 
 extension SimilarVideoClusterer.ClusterItem: Identifiable {
 	var id: String { url.path }
+}
+
+// MARK: - 视频首帧缩略图
+
+/// 轻量视频首帧缩略图：只解码第一帧，不创建播放器。
+/// 用于结果行默认展示的缩略图对比（需要同步播放时再展开 VideoComparisonPanel）。
+private struct VideoPosterThumbnail: View {
+	let url: URL
+	let size: CGFloat
+	@State private var image: NSImage? = nil
+	@State private var isLoading = true
+
+	var body: some View {
+		VStack(spacing: 4) {
+			ZStack {
+				if let image {
+					Image(nsImage: image)
+						.resizable()
+						.aspectRatio(contentMode: .fill)
+				} else {
+					RoundedRectangle(cornerRadius: 6)
+						.fill(Color.secondary.opacity(0.1))
+						.overlay(
+							VStack(spacing: 4) {
+								Image(systemName: "film")
+									.font(.system(size: size * 0.22))
+									.foregroundStyle(.secondary)
+								if isLoading {
+									ProgressView().scaleEffect(0.5)
+								}
+							}
+						)
+				}
+			}
+			.frame(width: size, height: size * 9 / 16)
+			.clipShape(RoundedRectangle(cornerRadius: 6))
+			.overlay(
+				RoundedRectangle(cornerRadius: 6)
+					.stroke(Color.secondary.opacity(0.3), lineWidth: 0.5)
+			)
+
+			Text(url.lastPathComponent)
+				.font(.caption2)
+				.foregroundStyle(.secondary)
+				.lineLimit(1)
+				.truncationMode(.middle)
+				.frame(width: size)
+		}
+		.help(url.path)
+		.task {
+			await loadPosterFrame()
+		}
+	}
+
+	private func loadPosterFrame() async {
+		guard image == nil else { return }
+		let targetURL = url
+		let targetSize = size
+		let frame = await Task.detached(priority: .userInitiated) { () -> NSImage? in
+			let asset = AVURLAsset(url: targetURL)
+			let generator = AVAssetImageGenerator(asset: asset)
+			generator.appliesPreferredTrackTransform = true
+			generator.maximumSize = CGSize(width: targetSize * 2, height: targetSize * 2)
+			generator.requestedTimeToleranceBefore = .zero
+			generator.requestedTimeToleranceAfter = .zero
+			do {
+				let cgImage = try generator.copyCGImage(
+					at: CMTime(seconds: 0, preferredTimescale: 600),
+					actualTime: nil
+				)
+				return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+			} catch {
+				// 首帧解码失败（损坏文件 / 无视频轨）→ 保留占位图，不中断列表展示
+				return nil
+			}
+		}.value
+		await MainActor.run {
+			self.image = frame
+			self.isLoading = false
+		}
+	}
 }

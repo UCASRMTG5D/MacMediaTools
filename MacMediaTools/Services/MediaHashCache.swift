@@ -382,11 +382,21 @@ enum MediaHashCache {
 		let total = workingSet.count
 		let validURLs = Set(photos.map { $0.path })
 
-		// 移除已删除文件的过期条目
+		// 剪枝：清理「本次未扫到 且 磁盘上已不存在」的条目，避免缓存无限增长。
+		// 只按「文件已不存在」判定，是为了兼容用户自定义的共享缓存目录——
+		// 目录里其他文件夹仍然存在的条目会被保留，不会被本次扫描误删。
+		let fileManager = FileManager.default
+		var prunedCount = 0
 		for key in cache.entries.keys {
-			if !validURLs.contains(key) {
+			if validURLs.contains(key) { continue }
+			if !fileManager.fileExists(atPath: key) {
 				cache.entries.removeValue(forKey: key)
+				prunedCount += 1
 			}
+		}
+		// 剪枝结果立即落盘，避免扫描中途被取消时缓存继续保持膨胀状态
+		if prunedCount > 0 && !skipCacheSave {
+			try saveCache(cache, to: cacheDir)
 		}
 
 		var results: [ExtractedHashes] = []
@@ -724,11 +734,21 @@ enum MediaHashCache {
 		let total = workingSet.count
 		let validURLs = Set(videos.map { $0.path })
 
-		// Remove stale entries for deleted files
+		// Prune: drop entries for files that no longer exist so the cache cannot grow forever.
+		// Only "file missing on disk" counts as prunable — entries from other folders still
+		// present are kept, which keeps user-provided shared cache directories intact.
+		let fileManager = FileManager.default
+		var prunedCount = 0
 		for key in cache.entries.keys {
-			if !validURLs.contains(key) {
+			if validURLs.contains(key) { continue }
+			if !fileManager.fileExists(atPath: key) {
 				cache.entries.removeValue(forKey: key)
+				prunedCount += 1
 			}
+		}
+		// Persist the pruning right away so an interrupted scan cannot leave the cache bloated
+		if prunedCount > 0 && !skipCacheSave {
+			try saveCache(cache, to: cacheDir)
 		}
 
 		// Process each video: reuse cache or extract fresh

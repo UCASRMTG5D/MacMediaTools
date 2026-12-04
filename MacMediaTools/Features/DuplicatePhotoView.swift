@@ -13,6 +13,9 @@ struct DuplicatePhotoView: View {
 
 	@State private var ignoredQuickSet: Set<String> = []
 	@State private var ignoredDeepSet: Set<String> = []
+	/// 记录「被手动收起缩略图对比」的分组 ID。默认展开，点标题才收起。
+	@State private var collapsedQuickGroups: Set<String> = []
+	@State private var collapsedDeepClusters: Set<String> = []
 	/// 冲突裁决弹窗状态：非 nil 时弹出 WorkConflictDialog
 	@State private var conflictResult: WorkManager.WorkStartResult? = nil
 	@State private var pendingWriteDir: URL? = nil
@@ -66,6 +69,8 @@ struct DuplicatePhotoView: View {
 		.onChange(of: scanModel.detectionMode) { _ in
 			ignoredQuickSet = []
 			ignoredDeepSet = []
+			collapsedQuickGroups = []
+			collapsedDeepClusters = []
 		}
 	}
 
@@ -76,6 +81,8 @@ struct DuplicatePhotoView: View {
 				scanModel.clearResults()
 				ignoredQuickSet = []
 				ignoredDeepSet = []
+				collapsedQuickGroups = []
+				collapsedDeepClusters = []
 			}
 			.disabled(scanModel.isWorking)
 			Text(scanModel.folderURL?.path ?? "未选择")
@@ -288,10 +295,38 @@ struct DuplicatePhotoView: View {
 	}
 
 	private func quickGroupRow(_ group: DuplicatePhotoGroup) -> some View {
-		DisclosureGroup {
-			VStack(alignment: .leading, spacing: 8) {
-				// Thumbnail preview row
-				ScrollView(.horizontal, showsIndicators: false) {
+		let isCollapsed = collapsedQuickGroups.contains(group.id)
+		return VStack(alignment: .leading, spacing: 8) {
+			// 标题行：点击切换缩略图对比的显示 / 收起（默认显示）
+			Button {
+				withAnimation(.easeInOut(duration: 0.18)) {
+					if isCollapsed {
+						collapsedQuickGroups.remove(group.id)
+					} else {
+						collapsedQuickGroups.insert(group.id)
+					}
+				}
+			} label: {
+				HStack(spacing: 6) {
+					Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+						.font(.caption.weight(.semibold))
+						.foregroundStyle(.secondary)
+						.frame(width: 12)
+					Text("重复 \(group.files.count) 张（SHA256: \(group.id.prefix(10))…）")
+						.font(.system(.body, design: .monospaced))
+					Spacer(minLength: 8)
+					Text(isCollapsed ? "显示对比" : "收起对比")
+						.font(.caption)
+						.foregroundStyle(.secondary)
+				}
+				.contentShape(Rectangle())
+			}
+			.buttonStyle(.plain)
+			.help(isCollapsed ? "点击显示缩略图对比" : "点击收起缩略图对比")
+
+			if !isCollapsed {
+				// 缩略图对比：默认展示
+				ScrollView(.horizontal, showsIndicators: true) {
 					LazyHStack(spacing: 8) {
 						ForEach(group.files, id: \.self) { url in
 							AsyncThumbnailView(url: url, size: 100)
@@ -301,34 +336,37 @@ struct DuplicatePhotoView: View {
 				}
 
 				ForEach(group.files, id: \.self) { url in
-					HStack(spacing: 12) {
+					HStack(spacing: 10) {
 						Text(url.path)
 							.font(.system(size: 12))
 							.lineLimit(2)
 							.truncationMode(.middle)
-						Spacer()
+							.layoutPriority(1)
+						Spacer(minLength: 8)
 						Button("在 Finder 中显示") {
 							NSWorkspace.shared.activateFileViewerSelecting([url])
 						}
-						.buttonStyle(.borderless)
+						.buttonStyle(.bordered)
+						.controlSize(.regular)
 						Button("删除") {
 							deleteQuickFile(url)
 						}
-						.foregroundStyle(.red)
-						.buttonStyle(.borderless)
+						.buttonStyle(.bordered)
+						.tint(.red)
+						.controlSize(.regular)
 					}
 				}
 				Divider()
-				Button("本次忽略") {
-					ignoreQuickGroup(group)
+				HStack {
+					Button("本次忽略") {
+						ignoreQuickGroup(group)
+					}
+					.buttonStyle(.bordered)
+					.tint(.orange)
+					.controlSize(.regular)
+					Spacer()
 				}
-				.foregroundStyle(.orange)
-				.buttonStyle(.borderless)
 			}
-			.padding(.top, 6)
-		} label: {
-			Text("重复 \(group.files.count) 张（SHA256: \(group.id.prefix(10))…）")
-				.font(.system(.body, design: .monospaced))
 		}
 		.padding(10)
 		.background(.quaternary.opacity(0.6))
@@ -361,13 +399,41 @@ struct DuplicatePhotoView: View {
 
 	private func deepClusterRow(_ cluster: SimilarPhotoClusterer.PhotoCluster) -> some View {
 		let meanDistStr = String(format: "%.1f", cluster.meanHammingDistance)
-		return DisclosureGroup {
-			VStack(alignment: .leading, spacing: 8) {
-				// 照片并排对比面板（替换原缩略图平铺行）
+		let isCollapsed = collapsedDeepClusters.contains(cluster.id)
+		return VStack(alignment: .leading, spacing: 8) {
+			// 标题行：点击切换对比面板的显示 / 收起（默认显示）
+			Button {
+				withAnimation(.easeInOut(duration: 0.18)) {
+					if isCollapsed {
+						collapsedDeepClusters.remove(cluster.id)
+					} else {
+						collapsedDeepClusters.insert(cluster.id)
+					}
+				}
+			} label: {
+				HStack(spacing: 6) {
+					Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+						.font(.caption.weight(.semibold))
+						.foregroundStyle(.secondary)
+						.frame(width: 12)
+					Text("相似 \(cluster.items.count) 张（平均 Hamming 距离 \(meanDistStr)）")
+						.font(.system(.body, design: .monospaced))
+					Spacer(minLength: 8)
+					Text(isCollapsed ? "显示对比" : "收起对比")
+						.font(.caption)
+						.foregroundStyle(.secondary)
+				}
+				.contentShape(Rectangle())
+			}
+			.buttonStyle(.plain)
+			.help(isCollapsed ? "点击显示对比面板" : "点击收起对比面板")
+
+			if !isCollapsed {
+				// 照片并排对比面板：默认展示
 				PhotoComparisonPanel(items: cluster.items)
 
 				ForEach(cluster.items) { item in
-					HStack(spacing: 12) {
+					HStack(spacing: 10) {
 						VStack(alignment: .leading, spacing: 2) {
 							Text(item.url.path)
 								.font(.system(size: 12))
@@ -377,33 +443,37 @@ struct DuplicatePhotoView: View {
 								.font(.caption)
 								.foregroundStyle(.secondary)
 						}
-						Spacer()
+						.layoutPriority(1)
+						Spacer(minLength: 8)
 						Button("打开") {
 							openInDefaultApp(item.url)
 						}
-						.buttonStyle(.borderless)
+						.buttonStyle(.bordered)
+						.controlSize(.regular)
 						Button("在 Finder 中显示") {
 							NSWorkspace.shared.activateFileViewerSelecting([item.url])
 						}
-						.buttonStyle(.borderless)
+						.buttonStyle(.bordered)
+						.controlSize(.regular)
 						Button("移到废纸篓") {
 							deleteDeepItem(item, from: cluster)
 						}
-						.foregroundStyle(.red)
-						.buttonStyle(.borderless)
+						.buttonStyle(.bordered)
+						.tint(.red)
+						.controlSize(.regular)
 					}
 				}
 				Divider()
-				Button("本次忽略") {
-					ignoreDeepCluster(cluster)
+				HStack {
+					Button("本次忽略") {
+						ignoreDeepCluster(cluster)
+					}
+					.buttonStyle(.bordered)
+					.tint(.orange)
+					.controlSize(.regular)
+					Spacer()
 				}
-				.foregroundStyle(.orange)
-				.buttonStyle(.borderless)
 			}
-			.padding(.top, 6)
-		} label: {
-			Text("相似 \(cluster.items.count) 张（平均 Hamming 距离 \(meanDistStr)）")
-				.font(.system(.body, design: .monospaced))
 		}
 		.padding(10)
 		.background(.quaternary.opacity(0.6))
